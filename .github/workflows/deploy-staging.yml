@@ -1,0 +1,61 @@
+name: Reusable — deploy staging (AWS, OIDC)
+on:
+  workflow_call:
+    inputs:
+      service:
+        type: string
+        required: true
+      region:
+        type: string
+        default: us-east-1
+      cluster:
+        type: string
+        default: staging
+    secrets:
+      role_arn:
+        required: true
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.role_arn }}
+          aws-region: ${{ inputs.region }}
+
+      - uses: aws-actions/amazon-ecr-login@v2
+        id: ecr
+
+      - name: Build and push image
+        run: |
+          IMAGE="${{ steps.ecr.outputs.registry }}/${{ inputs.service }}:${{ github.sha }}"
+          docker build -t "$IMAGE" .
+          docker push "$IMAGE"
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+        id: build
+
+      - name: Update ECS task
+        run: |
+          aws ecs update-service \
+            --cluster ${{ inputs.cluster }} \
+            --service ${{ inputs.service }} \
+            --force-new-deployment \
+            --region ${{ inputs.region }}
+
+      - name: Wait for stable
+        run: |
+          aws ecs wait services-stable \
+            --cluster ${{ inputs.cluster }} \
+            --services ${{ inputs.service }} \
+            --region ${{ inputs.region }}
+
+      - name: Smoke test
+        run: curl -fsSL https://${{ inputs.service }}.staging.example.com/api/health

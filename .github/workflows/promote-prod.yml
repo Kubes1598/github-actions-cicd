@@ -1,0 +1,50 @@
+name: Reusable — promote to prod
+on:
+  workflow_call:
+    inputs:
+      service:
+        type: string
+        required: true
+      sha:
+        description: "Image SHA tag to promote (typically a staging-verified one)"
+        type: string
+        required: true
+    secrets:
+      role_arn:
+        required: true
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  approval:
+    runs-on: ubuntu-latest
+    environment: production  # GitHub env protection: required reviewers
+    steps:
+      - run: echo "Promotion approved for ${{ inputs.service }}@${{ inputs.sha }}"
+
+  promote:
+    needs: approval
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.role_arn }}
+          aws-region: us-east-1
+      - name: Retag staging image to prod
+        run: |
+          MANIFEST=$(aws ecr batch-get-image \
+            --repository-name ${{ inputs.service }} \
+            --image-ids imageTag=${{ inputs.sha }} \
+            --query 'images[0].imageManifest' --output text)
+          aws ecr put-image \
+            --repository-name ${{ inputs.service }} \
+            --image-tag prod \
+            --image-manifest "$MANIFEST"
+      - name: Deploy
+        run: |
+          aws ecs update-service --cluster prod --service ${{ inputs.service }} --force-new-deployment
+          aws ecs wait services-stable --cluster prod --services ${{ inputs.service }}

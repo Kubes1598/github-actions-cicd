@@ -1,0 +1,53 @@
+name: Reusable — rollback
+on:
+  workflow_call:
+    inputs:
+      service:
+        type: string
+        required: true
+      sha:
+        description: "Previous image SHA to roll back to"
+        type: string
+        required: true
+      cluster:
+        type: string
+        default: prod
+    secrets:
+      role_arn:
+        required: true
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.role_arn }}
+          aws-region: us-east-1
+
+      - name: Pin task definition to previous image
+        run: |
+          aws ecs update-service \
+            --cluster ${{ inputs.cluster }} \
+            --service ${{ inputs.service }} \
+            --task-definition ${{ inputs.service }}:${{ inputs.sha }}
+
+      - name: Smoke test
+        run: |
+          for i in 1 2 3 4 5; do
+            curl -fsSL https://${{ inputs.service }}.example.com/api/health && exit 0
+            sleep 5
+          done
+          exit 1
+
+      - name: Post status
+        if: always()
+        run: |
+          STATUS=${{ job.status }}
+          echo "Rollback of ${{ inputs.service }} to ${{ inputs.sha }}: $STATUS"

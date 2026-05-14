@@ -1,0 +1,41 @@
+name: Reusable — test matrix
+on:
+  workflow_call:
+    inputs:
+      node-versions:
+        description: "JSON array of Node versions"
+        type: string
+        default: '["20"]'
+      os:
+        description: "JSON array of runner OSes"
+        type: string
+        default: '["ubuntu-latest"]'
+      test-command:
+        type: string
+        default: "npm test"
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ${{ fromJson(inputs.node-versions) }}
+        os: ${{ fromJson(inputs.os) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+      - run: npm ci
+      - name: Run tests
+        run: ${{ inputs.test-command }}
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-node-${{ matrix.node-version }}-${{ matrix.os }}
+          path: coverage/
+          if-no-files-found: ignore
